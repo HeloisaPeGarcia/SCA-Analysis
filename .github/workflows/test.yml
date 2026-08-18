@@ -1,0 +1,34 @@
+name: 'Test Enterprise SCA Action'
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  test-sca:
+    name: 'Validate SCA Pipeline'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+      security-events: write
+
+    steps:
+      - name: 'Checkout Repository'
+        uses: actions/checkout@v4
+
+      - name: 'Run Enterprise SCA Action'
+        uses: ./
+        with:
+          path: '.'
+          fail-on-severity: 'high'
+          only-fixed: 'true'
+          fail-on-kev: 'true'
+          epss-threshold: '0.7'
+          sbom-format: 'both'
+          upload-sarif: 'true'
+          generate-vex: 'true'
+          comment-on-pr: 'false'
+          cache-db: 'true'

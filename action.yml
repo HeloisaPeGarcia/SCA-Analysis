@@ -1,0 +1,420 @@
+name: 'Enterprise SCA Analysis'
+description: >
+  Comprehensive Software Composition Analysis for enterprise CI/CD.
+  Generates CycloneDX + SPDX SBOMs, signs SBOMs with Cosign/Sigstore,
+  scans for vulnerabilities, enriches findings with EPSS and CISA KEV,
+  generates OpenVEX documents, enforces license policies,
+  exports SARIF reports for GitHub Code Scanning, opens auto-fix PRs,
+  dispatches webhook notifications to Slack/Teams/Incident platforms,
+  and applies compound Policy-as-Code rules via OPA.
+  100% local analysis — no source code or dependency graph is exfiltrated.
+
+author: 'AppSec Engineering'
+
+branding:
+  icon: 'shield'
+  color: 'red'
+
+inputs:
+  path:
+    description: 'Path to scan.'
+    required: false
+    default: '.'
+
+  fail-on-severity:
+    description: 'Minimum effective severity to fail the pipeline (critical | high | medium | low | none).'
+    required: false
+    default: 'high'
+
+  only-fixed:
+    description: 'When true, only fail on findings that have a known fix available.'
+    required: false
+    default: 'false'
+
+  fail-on-kev:
+    description: 'When true, always block if any CVE is in the CISA KEV catalog.'
+    required: false
+    default: 'true'
+
+  epss-threshold:
+    description: 'EPSS probability threshold (0.0-1.0).'
+    required: false
+    default: '0.7'
+
+  blocked-licenses:
+    description: 'Comma-separated SPDX license IDs that trigger a hard block.'
+    required: false
+    default: 'AGPL-3.0,AGPL-3.0-only,AGPL-3.0-or-later,GPL-2.0,GPL-2.0-only,GPL-2.0-or-later,GPL-3.0,GPL-3.0-only,GPL-3.0-or-later,SSPL-1.0,BUSL-1.1'
+
+  warn-licenses:
+    description: 'Comma-separated SPDX license IDs that warn but do not block.'
+    required: false
+    default: 'LGPL-2.0,LGPL-2.0-only,LGPL-2.1,LGPL-2.1-only,LGPL-3.0,LGPL-3.0-only,MPL-2.0,CDDL-1.0,EPL-1.0,EPL-2.0'
+
+  fail-on-license-violation:
+    description: 'When true, a blocked-license finding fails the pipeline.'
+    required: false
+    default: 'true'
+
+  sbom-format:
+    description: 'SBOM format(s) to generate (cyclonedx | spdx | both).'
+    required: false
+    default: 'both'
+
+  sign-sbom:
+    description: 'Cryptographically sign SBOMs using keyless Sigstore/Cosign (requires id-token: write).'
+    required: false
+    default: 'false'
+
+  generate-vex:
+    description: 'Generate standardized OpenVEX statement document.'
+    required: false
+    default: 'true'
+
+  create-fix-pr:
+    description: 'Automatically create Pull Requests for fixable critical/high vulnerabilities.'
+    required: false
+    default: 'false'
+
+  fix-pr-prefix:
+    description: 'Branch name prefix for automated fix Pull Requests.'
+    required: false
+    default: 'sca/fix-'
+
+  upload-sarif:
+    description: 'Upload SARIF results to GitHub Code Scanning.'
+    required: false
+    default: 'true'
+
+  webhook-url:
+    description: 'Incoming Webhook URL for Slack, Microsoft Teams, or Security Platforms (e.g. ${{ secrets.SLACK_WEBHOOK_URL }}).'
+    required: false
+    default: ''
+
+  webhook-on:
+    description: 'Condition to trigger webhook alert: failure | always | kev-only.'
+    required: false
+    default: 'failure'
+
+  policy-file:
+    description: 'Path to a custom OPA .rego policy file.'
+    required: false
+    default: ''
+
+  ignore-file:
+    description: 'Path to a Grype-compatible ignore YAML file.'
+    required: false
+    default: ''
+
+  github-token:
+    description: 'GitHub token for PR commenting and automated fixes.'
+    required: false
+    default: ${{ github.token }}
+
+  comment-on-pr:
+    description: 'Post a formatted summary comment on Pull Requests.'
+    required: false
+    default: 'true'
+
+  cache-db:
+    description: 'Cache the Grype vulnerability database between runs.'
+    required: false
+    default: 'true'
+
+  output-dir:
+    description: 'Directory where SBOMs, findings JSON, and reports are written.'
+    required: false
+    default: '.sca-reports'
+
+  syft-version:
+    description: 'Syft version to install (e.g. latest, v1.51.0).'
+    required: false
+    default: 'latest'
+
+  grype-version:
+    description: 'Grype version to install (e.g. latest, v0.117.0).'
+    required: false
+    default: 'latest'
+
+  opa-version:
+    description: 'OPA version to install (e.g. latest, v1.0.0).'
+    required: false
+    default: 'latest'
+
+outputs:
+  vulnerabilities-found:
+    description: 'Total vulnerability findings at or above the effective severity threshold.'
+    value: ${{ steps.enrich.outputs.vuln_count_above_threshold }}
+
+  critical-count:
+    description: 'Number of CRITICAL effective-severity findings.'
+    value: ${{ steps.enrich.outputs.critical_count }}
+
+  kev-count:
+    description: 'Number of CVEs listed in the CISA KEV catalog.'
+    value: ${{ steps.enrich.outputs.kev_count }}
+
+  kev-found:
+    description: 'true if any CISA KEV CVE was found, false otherwise.'
+    value: ${{ steps.enrich.outputs.kev_found }}
+
+  license-violations:
+    description: 'Number of hard-blocked license violations.'
+    value: ${{ steps.license.outputs.violation_count }}
+
+  policy-passed:
+    description: 'true if all policy checks passed, false if blocked.'
+    value: ${{ steps.policy.outputs.policy_passed }}
+
+  sbom-cyclonedx-path:
+    description: 'Path to the generated CycloneDX JSON SBOM.'
+    value: ${{ steps.sbom.outputs.cyclonedx_path }}
+
+  sbom-spdx-path:
+    description: 'Path to the generated SPDX JSON SBOM.'
+    value: ${{ steps.sbom.outputs.spdx_path }}
+
+  vex-path:
+    description: 'Path to the generated OpenVEX JSON document.'
+    value: ${{ steps.vex.outputs.vex_path }}
+
+  sarif-path:
+    description: 'Path to the generated SARIF v2.1.0 report.'
+    value: ${{ steps.sarif.outputs.sarif_path }}
+
+  report-path:
+    description: 'Path to the full Markdown scan report.'
+    value: ${{ steps.report.outputs.report_path }}
+
+runs:
+  using: composite
+  steps:
+    - name: 'SCA | Disable telemetry'
+      shell: bash
+      run: |
+        echo "GRYPE_CHECK_FOR_APP_UPDATE=false"  >> "$GITHUB_ENV"
+        echo "SYFT_CHECK_FOR_APP_UPDATE=false"   >> "$GITHUB_ENV"
+        echo "SYFT_LOG_LEVEL=warn"               >> "$GITHUB_ENV"
+        echo "GRYPE_LOG_LEVEL=warn"              >> "$GITHUB_ENV"
+        echo "DO_NOT_TRACK=1"                    >> "$GITHUB_ENV"
+        echo "CHECKPOINT_DISABLE=1"              >> "$GITHUB_ENV"
+        echo "DISABLE_TELEMETRY=1"               >> "$GITHUB_ENV"
+        echo "SCA_OUTPUT_DIR=${{ inputs.output-dir }}" >> "$GITHUB_ENV"
+        mkdir -p "${{ inputs.output-dir }}"
+
+    - name: 'SCA | Install tools'
+      shell: bash
+      env:
+        SYFT_VERSION: ${{ inputs.syft-version }}
+        GRYPE_VERSION: ${{ inputs.grype-version }}
+        OPA_VERSION: ${{ inputs.opa-version }}
+      run: bash "${{ github.action_path }}/scripts/install-tools.sh"
+
+    - name: 'SCA | Restore Grype DB cache'
+      if: inputs.cache-db == 'true'
+      uses: actions/cache@v4
+      with:
+        path: ~/.cache/grype/db
+        key: grype-db-${{ runner.os }}-${{ inputs.grype-version }}
+        restore-keys: |
+          grype-db-${{ runner.os }}-${{ inputs.grype-version }}-
+          grype-db-${{ runner.os }}-
+
+    - name: 'SCA | Update Grype DB'
+      shell: bash
+      run: |
+        echo "::group::Grype DB update"
+        grype db update || true
+        grype db status || true
+        echo "::endgroup::"
+
+    - name: 'SCA | Generate SBOM'
+      id: sbom
+      shell: bash
+      env:
+        SBOM_FORMAT: ${{ inputs.sbom-format }}
+        SCAN_PATH: ${{ inputs.path }}
+        OUTPUT_DIR: ${{ inputs.output-dir }}
+      run: bash "${{ github.action_path }}/scripts/generate-sbom.sh"
+
+    - name: 'SCA | Sign SBOM (Cosign / Sigstore)'
+      if: inputs.sign-sbom == 'true'
+      shell: bash
+      env:
+        OUTPUT_DIR: ${{ inputs.output-dir }}
+        SIGN_SBOM: ${{ inputs.sign-sbom }}
+      run: bash "${{ github.action_path }}/scripts/sign-sbom.sh"
+
+    - name: 'SCA | Scan for vulnerabilities'
+      id: scan
+      shell: bash
+      env:
+        OUTPUT_DIR: ${{ inputs.output-dir }}
+        IGNORE_FILE: ${{ inputs.ignore-file }}
+      run: bash "${{ github.action_path }}/scripts/scan.sh"
+
+    - name: 'SCA | Enrich findings'
+      id: enrich
+      shell: bash
+      env:
+        EPSS_THRESHOLD: ${{ inputs.epss-threshold }}
+        FAIL_ON_KEV: ${{ inputs.fail-on-kev }}
+        FAIL_ON_SEVERITY: ${{ inputs.fail-on-severity }}
+        ONLY_FIXED: ${{ inputs.only-fixed }}
+        OUTPUT_DIR: ${{ inputs.output-dir }}
+      run: python3 "${{ github.action_path }}/scripts/enrich-findings.py"
+
+    - name: 'SCA | Generate OpenVEX document'
+      if: inputs.generate-vex == 'true'
+      id: vex
+      shell: bash
+      env:
+        OUTPUT_DIR: ${{ inputs.output-dir }}
+        GITHUB_REPOSITORY: ${{ github.repository }}
+      run: python3 "${{ github.action_path }}/scripts/generate-vex.py"
+
+    - name: 'SCA | Check license compliance'
+      id: license
+      shell: bash
+      env:
+        BLOCKED_LICENSES: ${{ inputs.blocked-licenses }}
+        WARN_LICENSES: ${{ inputs.warn-licenses }}
+        FAIL_ON_LICENSE_VIOLATION: ${{ inputs.fail-on-license-violation }}
+        OUTPUT_DIR: ${{ inputs.output-dir }}
+      run: python3 "${{ github.action_path }}/scripts/license-check.py"
+
+    - name: 'SCA | Evaluate policy'
+      id: policy
+      shell: bash
+      env:
+        POLICY_FILE: ${{ inputs.policy-file }}
+        ACTION_PATH: ${{ github.action_path }}
+        OUTPUT_DIR: ${{ inputs.output-dir }}
+        FAIL_ON_SEVERITY: ${{ inputs.fail-on-severity }}
+        FAIL_ON_KEV: ${{ inputs.fail-on-kev }}
+        ONLY_FIXED: ${{ inputs.only-fixed }}
+        FAIL_ON_LICENSE_VIOLATION: ${{ inputs.fail-on-license-violation }}
+      run: bash "${{ github.action_path }}/scripts/policy-eval.sh"
+
+    - name: 'SCA | Generate report'
+      id: report
+      shell: bash
+      env:
+        OUTPUT_DIR: ${{ inputs.output-dir }}
+        GITHUB_REPOSITORY: ${{ github.repository }}
+        GITHUB_SHA: ${{ github.sha }}
+        GITHUB_REF_NAME: ${{ github.ref_name }}
+        GITHUB_RUN_ID: ${{ github.run_id }}
+        GITHUB_SERVER_URL: ${{ github.server_url }}
+      run: python3 "${{ github.action_path }}/scripts/generate-report.py"
+
+    - name: 'SCA | Generate SARIF report'
+      id: sarif
+      shell: bash
+      env:
+        OUTPUT_DIR: ${{ inputs.output-dir }}
+      run: python3 "${{ github.action_path }}/scripts/generate-sarif.py"
+
+    - name: 'SCA | Upload SARIF to GitHub Code Scanning'
+      if: inputs.upload-sarif == 'true'
+      uses: github/codeql-action/upload-sarif@v3
+      continue-on-error: true
+      with:
+        sarif_file: ${{ inputs.output-dir }}/results.sarif
+        category: 'enterprise-sca-analysis'
+
+    - name: 'SCA | Automated Remediation PRs'
+      if: inputs.create-fix-pr == 'true' && github.event_name != 'pull_request'
+      shell: bash
+      env:
+        OUTPUT_DIR: ${{ inputs.output-dir }}
+        GITHUB_TOKEN: ${{ inputs.github-token }}
+        GITHUB_REPOSITORY: ${{ github.repository }}
+        GITHUB_REF_NAME: ${{ github.ref_name }}
+        FIX_PR_PREFIX: ${{ inputs.fix-pr-prefix }}
+      run: python3 "${{ github.action_path }}/scripts/auto-remediate.py"
+
+    - name: 'SCA | Webhook Security Notification'
+      if: inputs.webhook-url != ''
+      shell: bash
+      env:
+        OUTPUT_DIR: ${{ inputs.output-dir }}
+        WEBHOOK_URL: ${{ inputs.webhook-url }}
+        WEBHOOK_ON: ${{ inputs.webhook-on }}
+        GITHUB_REPOSITORY: ${{ github.repository }}
+        GITHUB_REF_NAME: ${{ github.ref_name }}
+        GITHUB_SHA: ${{ github.sha }}
+        GITHUB_RUN_ID: ${{ github.run_id }}
+        GITHUB_SERVER_URL: ${{ github.server_url }}
+      run: python3 "${{ github.action_path }}/scripts/notify-webhook.py"
+
+    - name: 'SCA | Upload reports artifact'
+      uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: sca-reports-${{ github.sha }}
+        path: ${{ inputs.output-dir }}/
+        retention-days: 90
+        if-no-files-found: warn
+
+    - name: 'SCA | Post PR comment'
+      if: inputs.comment-on-pr == 'true' && github.event_name == 'pull_request'
+      shell: bash
+      env:
+        GITHUB_TOKEN: ${{ inputs.github-token }}
+        OUTPUT_DIR: ${{ inputs.output-dir }}
+        PR_NUMBER: ${{ github.event.pull_request.number }}
+        REPO: ${{ github.repository }}
+        GITHUB_SERVER_URL: ${{ github.server_url }}
+        GITHUB_RUN_ID: ${{ github.run_id }}
+      run: bash "${{ github.action_path }}/scripts/pr-comment.sh"
+
+    - name: 'SCA | Enforce policy decision'
+      shell: bash
+      env:
+        OUTPUT_DIR: ${{ inputs.output-dir }}
+        GITHUB_SHA: ${{ github.sha }}
+      run: |
+        DECISION_FILE="${OUTPUT_DIR}/policy-decision.json"
+
+        if [ ! -f "$DECISION_FILE" ]; then
+          echo "::error::FAIL-CLOSED: policy-decision.json is missing."
+          exit 1
+        fi
+
+        ALLOWED=$(python3 - "$DECISION_FILE" <<'PYEOF'
+        import json, sys
+        try:
+            with open(sys.argv[1], "r", encoding="utf-8") as f:
+                d = json.load(f)
+            print("true" if d.get("allow", False) else "false")
+        except Exception:
+            print("false")
+        PYEOF
+        )
+
+        if [ "$ALLOWED" = "false" ]; then
+          echo ""
+          echo "╔══════════════════════════════════════════════════════╗"
+          echo "║          ❌  SCA POLICY CHECK FAILED                 ║"
+          echo "╚══════════════════════════════════════════════════════╝"
+          python3 - "$DECISION_FILE" <<'PYEOF'
+        import json, sys
+        try:
+            with open(sys.argv[1], "r", encoding="utf-8") as f:
+                d = json.load(f)
+            for reason in d.get("blockers", []):
+                print(f"  🔴 {reason}")
+        except Exception:
+            pass
+        PYEOF
+          echo ""
+          echo "Full report: workflow artifacts -> sca-reports-${GITHUB_SHA}"
+          echo "::error::SCA policy check FAILED."
+          exit 1
+        fi
+
+        echo ""
+        echo "╔══════════════════════════════════════════════════════╗"
+        echo "║          ✅  SCA POLICY CHECK PASSED                 ║"
+        echo "╚══════════════════════════════════════════════════════╝"

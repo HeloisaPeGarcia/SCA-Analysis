@@ -1,0 +1,12 @@
+ignore:
+  - vulnerability: CVE-2023-99999
+    package:
+      name: example-lib
+      version: 1.2.3
+    reason: "Function is unreachable from production entrypoint. Vendor patch pending."
+    expires-on: 2026-12-31
+
+  - vulnerability: GHSA-xxxx-xxxx-xxxx
+    package:
+      name: test-helper
+    reason: "Dev/Test dependency only; excluded from production release artifacts."

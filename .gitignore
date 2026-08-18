@@ -1,0 +1,12 @@
+.sca-reports/
+__pycache__/
+*.pyc
+*.tar.gz
+.DS_Store
+Thumbs.db
+*.log
+.env
+.venv/
+env/
+dist/
+build/
