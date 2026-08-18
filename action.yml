@@ -87,7 +87,7 @@ inputs:
     default: 'true'
 
   webhook-url:
-    description: 'Incoming Webhook URL for Slack, Microsoft Teams, or Security Platforms (e.g. ${{ secrets.SLACK_WEBHOOK_URL }}).'
+    description: 'Incoming Webhook URL for Slack, Microsoft Teams, or Security Platforms.'
     required: false
     default: ''
 
